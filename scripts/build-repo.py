@@ -112,7 +112,9 @@ def main() -> None:
     shutil.rmtree(scratch_dir, ignore_errors=True)
 
     # Generate signed F-Droid index (v1 + v2)
-    run(["fdroid", "update", "--pretty"], cwd=work_dir)
+    fdroid_python = shutil.which("fdroid")
+    python_bin = str(Path(fdroid_python).parent / "python3") if fdroid_python else sys.executable
+    run([python_bin, str(root / "scripts" / "fdroid_update_v3.py"), "update", "--pretty"], cwd=work_dir)
 
     # Verify index-v2.json contains all configured apps
     index_v2_path = repo_dir / "index-v2.json"
