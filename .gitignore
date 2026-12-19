@@ -1,0 +1,10 @@
+repo/
+archive/
+tmp/
+.venv/
+__pycache__/
+*.apk
+*.jks
+*.p12
+*.keystore
+*.pass

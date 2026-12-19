@@ -1,0 +1,83 @@
+name: Publish F-Droid Repository
+
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [app-release]
+  schedule:
+    - cron: '0 4 * * *'
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install fdroidserver
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fdroidserver"
+          "$RUNNER_TEMP/fdroidserver/bin/pip" install --quiet fdroidserver==2.4.6
+          echo "$RUNNER_TEMP/fdroidserver/bin" >> "$GITHUB_PATH"
+
+      - name: Build F-Droid repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FDROID_KEYSTORE_B64: ${{ secrets.FDROID_KEYSTORE_B64 }}
+          FDROID_KEY_ALIAS: ${{ secrets.FDROID_KEY_ALIAS }}
+          FDROID_KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
+          FDROID_KEY_PASS: ${{ secrets.FDROID_KEY_PASS }}
+          FDROID_WORK_DIR: ${{ runner.temp }}/fdroid-build
+          FDROID_SITE_DIR: ${{ runner.temp }}/site
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$FDROID_KEYSTORE_B64" || { echo "FDROID_KEYSTORE_B64 secret is missing" >&2; exit 1; }
+          export FDROID_KEYSTORE_PATH="$RUNNER_TEMP/keystore.p12"
+          printf '%s' "$FDROID_KEYSTORE_B64" | base64 -d > "$FDROID_KEYSTORE_PATH"
+          chmod 600 "$FDROID_KEYSTORE_PATH"
+          python3 scripts/build-repo.py
+
+      - name: Clean up signing files
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/keystore.p12" "$RUNNER_TEMP/fdroid-build"
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5

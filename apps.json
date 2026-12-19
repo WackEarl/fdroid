@@ -1,0 +1,9 @@
+[
+  {
+    "id": "com.wackearl.mfexplorer",
+    "repo": "WackEarl/MF-Explorer",
+    "asset_pattern": "MF-Explorer-*.apk",
+    "fastlane_path": "fastlane/metadata/android",
+    "max_releases": 5
+  }
+]

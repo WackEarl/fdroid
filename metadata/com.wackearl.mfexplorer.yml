@@ -1,0 +1,20 @@
+Categories:
+  - System
+  - Connectivity
+  - Multimedia
+License: GPL-3.0-only
+AuthorName: WackEarl
+WebSite: https://github.com/WackEarl/MF-Explorer
+SourceCode: https://github.com/WackEarl/MF-Explorer
+IssueTracker: https://github.com/WackEarl/MF-Explorer/issues
+Changelog: https://github.com/WackEarl/MF-Explorer/releases
+
+AutoName: MF Explorer
+Name: MF Explorer
+Summary: Open source file manager for local files and network shares
+Description: |-
+  MF Explorer is an open source Android file manager for local files and
+  network shares over SFTP, SMB, FTP, FTPS, WebDAV and NFSv3, with built-in
+  viewers for images, videos and PDFs.
+
+  Based on Material Files by Hai Zhang.
