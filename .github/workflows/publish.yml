@@ -6,6 +6,8 @@ on:
     types: [app-release]
   schedule:
     - cron: '0 4 * * *'
+    # Hourly: builds only if the published index lacks a release.
+    - cron: '17 * * * *'
 
 concurrency:
   group: pages
@@ -17,7 +19,24 @@ permissions:
   id-token: write
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check for unpublished releases
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-releases.py
+
   build:
+    needs: check
+    # Only the hourly run depends on the check result.
+    if: ${{ !cancelled() && (github.event.schedule != '17 * * * *' || needs.check.outputs.needed == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -73,6 +92,7 @@ jobs:
 
   deploy:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -81,3 +101,16 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deploy
         uses: actions/deploy-pages@v5
+
+  verify:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Verify the published index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-releases.py --verify

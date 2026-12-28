@@ -25,3 +25,9 @@ You can also open the [repository landing page](https://wackearl.github.io/fdroi
 ## How it works
 
 A GitHub Actions workflow downloads the latest stable release APKs and Fastlane metadata for each app in `apps.json`, builds and signs the F-Droid index (`index-v2.json` / `entry.jar` and `index-v1.jar`) with `fdroidserver`, and deploys the result to GitHub Pages. APKs and generated index files are not committed to Git.
+
+The workflow checks every hour whether the published index lacks a newest stable release and only then rebuilds; one rebuild also runs daily. It takes changelogs from the release tag and the release date from GitHub. To publish a release immediately:
+
+```sh
+gh workflow run publish.yml -R WackEarl/fdroid
+```
