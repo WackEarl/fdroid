@@ -22,11 +22,15 @@ You can also open the [repository landing page](https://wackearl.github.io/fdroi
 | --- | --- | --- |
 | MF Explorer | `com.wackearl.mfexplorer` | [WackEarl/MF-Explorer](https://github.com/WackEarl/MF-Explorer) |
 
+## Beta versions
+
+The newest release candidate of an app with `include_prerelease` in `apps.json` is included as a Beta version. Your client offers it only if you enable beta / unstable updates; everyone else keeps getting the latest stable release. It disappears with the first rebuild after a newer stable release.
+
 ## How it works
 
-A GitHub Actions workflow downloads the latest stable release APKs and Fastlane metadata for each app in `apps.json`, builds and signs the F-Droid index (`index-v2.json` / `entry.jar` and `index-v1.jar`) with `fdroidserver`, and deploys the result to GitHub Pages. APKs and generated index files are not committed to Git.
+A GitHub Actions workflow downloads the latest stable release APKs, the newest release candidate and Fastlane metadata for each app in `apps.json`, builds and signs the F-Droid index (`index-v2.json` / `entry.jar` and `index-v1.jar`) with `fdroidserver`, and deploys the result to GitHub Pages. APKs and generated index files are not committed to Git.
 
-The workflow checks every hour whether the published index lacks a newest stable release and only then rebuilds; one rebuild also runs daily. It takes changelogs from the release tag and the release date from GitHub. To publish a release immediately:
+The workflow checks every hour whether the published index lacks a newest stable release or release candidate and only then rebuilds; one rebuild also runs daily. It takes changelogs from the release tag and the release date from GitHub. To publish a release immediately:
 
 ```sh
 gh workflow run publish.yml -R WackEarl/fdroid
