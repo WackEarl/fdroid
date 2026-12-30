@@ -113,6 +113,44 @@ def download_apks(
     return apks
 
 
+def newest_prerelease(releases: list[dict], finals: list[dict]) -> dict | None:
+    """Return the newest release candidate if it is newer than every stable release."""
+    candidates = [rel for rel in releases if rel["isPrerelease"]]
+    if not candidates:
+        return None
+    newest = max(candidates, key=lambda rel: rel["publishedAt"])
+    if newest["publishedAt"] <= max(rel["publishedAt"] for rel in finals):
+        return None
+    return newest
+
+
+def download_prerelease(
+    gh_repo: str, pattern: str, release: dict, stable_apks: list[dict], app_id: str,
+    repo_dir: Path, scratch: Path, python_bin: str,
+) -> list[dict]:
+    """Download the release candidate's APKs; their versionCode must exceed the stable ones."""
+    tag = release["tagName"]
+    try:
+        apks = download_apks(
+            gh_repo, pattern, [release], app_id, repo_dir, scratch / "prerelease", python_bin,
+        )
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(
+            f"{app_id}: cannot download release candidate {tag}: {(error.stderr or '').strip()}"
+        ) from error
+    if not apks:
+        raise RuntimeError(f"{app_id}: release candidate {tag} has no usable APK")
+    stable = max(apk["versionCode"] for apk in stable_apks)
+    for apk in apks:
+        if apk["versionCode"] <= stable:
+            raise RuntimeError(
+                f"{app_id}: release candidate {tag} has versionCode {apk['versionCode']}, "
+                f"not higher than {stable} of the stable releases, so it would not be marked Beta"
+            )
+        apk["prerelease"] = True
+    return apks
+
+
 def add_builds(metadata_file: Path, apks: list[dict]) -> None:
     """Add Builds and CurrentVersion(Code), which fdroidserver needs to assign changelogs."""
     versions = {}
@@ -121,13 +159,41 @@ def add_builds(metadata_file: Path, apks: list[dict]) -> None:
     lines = ["Builds:"]
     for code in sorted(versions):
         lines += [f"  - versionName: {yaml_quote(versions[code])}", f"    versionCode: {code}"]
-    newest = max(versions)
+    # A release candidate above CurrentVersionCode is published in the Beta channel.
+    newest = max(apk["versionCode"] for apk in apks if not apk.get("prerelease"))
     lines += [f"CurrentVersion: {yaml_quote(versions[newest])}", f"CurrentVersionCode: {newest}"]
     text = metadata_file.read_text(encoding="utf-8").rstrip()
     metadata_file.write_text(text + "\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
 
 
-def check_index(index: dict, app_id: str, tag: str, apks: list[dict]) -> None:
+def check_channels(package: dict, app_id: str, apks: list[dict], index_v1: dict) -> None:
+    """Fail unless only the release candidate is Beta and a stable release is suggested."""
+    candidates = {"/" + apk["file"]: apk for apk in apks if apk.get("prerelease")}
+    versions = {v["file"]["name"]: v for v in package.get("versions", {}).values()}
+    for name, apk in candidates.items():
+        version = versions.get(name)
+        if version is None or version["file"].get("sha256") != apk["sha256"]:
+            raise RuntimeError(
+                f"{app_id}: release candidate {apk['file']} is missing from the index "
+                "or its sha256 differs"
+            )
+        if version.get("releaseChannels") != ["Beta"]:
+            raise RuntimeError(f"{app_id}: release candidate {apk['file']} is not marked Beta")
+    for name, version in versions.items():
+        if name not in candidates and "releaseChannels" in version:
+            raise RuntimeError(f"{app_id}: stable release {name[1:]} has a release channel")
+    stable = max(apk["versionCode"] for apk in apks if not apk.get("prerelease"))
+    suggested = [
+        app.get("suggestedVersionCode") for app in index_v1.get("apps", [])
+        if app.get("packageName") == app_id
+    ]
+    if suggested != [str(stable)]:
+        raise RuntimeError(f"{app_id}: suggestedVersionCode is {suggested}, expected {stable}")
+
+
+def check_index(
+    index: dict, app_id: str, tag: str, apks: list[dict], index_v1: dict | None = None,
+) -> None:
     """Fail unless the index lists the newest release APK and a complete store entry."""
     package = index.get("packages", {}).get(app_id)
     if package is None:
@@ -148,6 +214,8 @@ def check_index(index: dict, app_id: str, tag: str, apks: list[dict]) -> None:
         missing.append("phone screenshots")
     if missing:
         raise RuntimeError(f"{app_id}: index entry lacks {', '.join(missing)}")
+    if any(apk.get("prerelease") for apk in apks):
+        check_channels(package, app_id, apks, index_v1 or {})
     print(f"Verified {app_id}: {len(files)} version(s), newest release {tag}", flush=True)
 
 
@@ -217,6 +285,19 @@ def main() -> None:
         apks = download_apks(gh_repo, pattern, releases, app_id, repo_dir, scratch_dir, python_bin)
         if not apks:
             raise RuntimeError(f"No APK with package ID {app_id} found for {gh_repo}")
+        if app.get("include_prerelease"):
+            out = run([
+                "gh", "release", "list",
+                "--repo", gh_repo,
+                "--exclude-drafts",
+                "--limit", "20",
+                "--json", "tagName,publishedAt,isPrerelease",
+            ])
+            candidate = newest_prerelease(json.loads(out), releases)
+            if candidate:
+                apks += download_prerelease(
+                    gh_repo, pattern, candidate, apks, app_id, repo_dir, scratch_dir, python_bin,
+                )
         newest_releases[app_id] = (releases[0]["tagName"], apks)
         add_builds(meta_dir / f"{app_id}.yml", apks)
 
@@ -241,8 +322,9 @@ def main() -> None:
         raise RuntimeError("fdroid update did not produce index-v2.json and entry.jar")
 
     index_v2 = json.loads(index_v2_path.read_text(encoding="utf-8"))
+    index_v1 = json.loads((repo_dir / "index-v1.json").read_text(encoding="utf-8"))
     for app_id, (tag, apks) in newest_releases.items():
-        check_index(index_v2, app_id, tag, apks)
+        check_index(index_v2, app_id, tag, apks, index_v1)
 
     # Assemble static site for GitHub Pages
     shutil.copytree(repo_dir, site_dir / "repo")
