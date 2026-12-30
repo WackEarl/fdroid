@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check whether the published F-Droid index contains each app's newest stable release.
+"""Check whether the published F-Droid index contains each app's newest stable release
+and, with include_prerelease, its newest release candidate.
 
 Without arguments, writes needed=true|false to GITHUB_OUTPUT. With --verify, retries
 and exits with an error while a newest release is missing from the published index.
@@ -24,8 +25,19 @@ def gh_json(*args: str):
     return json.loads(result.stdout)
 
 
-def newest_release_apks(app: dict) -> tuple[str, list[str]]:
-    """Return tag and APK file names of the newest stable release."""
+def newest_prerelease(releases: list[dict], finals: list[dict]) -> dict | None:
+    """Return the newest release candidate if it is newer than every stable release."""
+    candidates = [rel for rel in releases if rel["isPrerelease"]]
+    if not candidates:
+        return None
+    newest = max(candidates, key=lambda rel: rel["publishedAt"])
+    if newest["publishedAt"] <= max(rel["publishedAt"] for rel in finals):
+        return None
+    return newest
+
+
+def expected_release_apks(app: dict) -> list[tuple[str, list[str]]]:
+    """Return tag and APK file names of each release the index must contain."""
     releases = gh_json(
         "release", "list", "--repo", app["repo"],
         "--exclude-drafts", "--exclude-pre-releases",
@@ -34,9 +46,21 @@ def newest_release_apks(app: dict) -> tuple[str, list[str]]:
     )
     if not releases:
         raise RuntimeError(f"No stable releases found for {app['repo']}")
-    tag = max(releases, key=lambda rel: rel["publishedAt"])["tagName"]
-    assets = gh_json("release", "view", tag, "--repo", app["repo"], "--json", "assets")["assets"]
-    return tag, [a["name"] for a in assets if fnmatch.fnmatch(a["name"], app["asset_pattern"])]
+    tags = [max(releases, key=lambda rel: rel["publishedAt"])["tagName"]]
+    if app.get("include_prerelease"):
+        candidate = newest_prerelease(gh_json(
+            "release", "list", "--repo", app["repo"],
+            "--exclude-drafts", "--limit", "20",
+            "--json", "tagName,publishedAt,isPrerelease",
+        ), releases)
+        if candidate:
+            tags.append(candidate["tagName"])
+    expected = []
+    for tag in tags:
+        assets = gh_json("release", "view", tag, "--repo", app["repo"], "--json", "assets")["assets"]
+        names = [a["name"] for a in assets if fnmatch.fnmatch(a["name"], app["asset_pattern"])]
+        expected.append((tag, names))
+    return expected
 
 
 def published_files(index_url: str) -> dict[str, set[str]] | None:
@@ -63,15 +87,15 @@ def missing_releases(apps: list[dict], index_url: str, require_apk: bool = False
         return ["published index"]
     missing = []
     for app in apps:
-        tag, names = newest_release_apks(app)
-        if not names:
-            print(f"Warning: {app['repo']} {tag} has no matching APK", file=sys.stderr, flush=True)
-            if require_apk:
-                missing.append(f"{app['id']} {tag}")
-            continue
-        for name in names:
-            if name not in published.get(app["id"], set()):
-                missing.append(f"{app['id']} {name}")
+        for tag, names in expected_release_apks(app):
+            if not names:
+                print(f"Warning: {app['repo']} {tag} has no matching APK", file=sys.stderr, flush=True)
+                if require_apk:
+                    missing.append(f"{app['id']} {tag}")
+                continue
+            for name in names:
+                if name not in published.get(app["id"], set()):
+                    missing.append(f"{app['id']} {name}")
     return missing
 
 

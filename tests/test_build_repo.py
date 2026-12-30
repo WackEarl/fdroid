@@ -45,6 +45,67 @@ class AddBuildsTest(TempDirTest):
         ))
 
 
+class PrereleaseBuildsTest(TempDirTest):
+    def test_current_version_stays_stable(self):
+        metadata = self.tmp / "app.yml"
+        metadata.write_text("AutoName: Example\n")
+        build.add_builds(metadata, [
+            {"versionCode": 12, "versionName": "1.2"},
+            {"versionCode": 13, "versionName": "1.3-rc1", "prerelease": True},
+        ])
+        text = metadata.read_text()
+        self.assertIn("    versionCode: 12\n", text)
+        self.assertIn("    versionCode: 13\n", text)
+        self.assertIn('CurrentVersion: "1.2"\nCurrentVersionCode: 12\n', text)
+
+
+class NewestPrereleaseTest(unittest.TestCase):
+    FINALS = [{"tagName": "v2", "publishedAt": "2026-02-01T00:00:00Z"}]
+
+    def pick(self, *releases):
+        found = build.newest_prerelease([
+            {"tagName": tag, "publishedAt": f"2026-{month}-01T00:00:00Z", "isPrerelease": pre}
+            for tag, month, pre in releases
+        ], self.FINALS)
+        return found and found["tagName"]
+
+    def test_newer_than_stable(self):
+        self.assertEqual(self.pick(("v3-rc1", "03", True), ("v2", "02", False)), "v3-rc1")
+
+    def test_stable_is_newer(self):
+        self.assertIsNone(self.pick(("v2", "02", False), ("v2-rc1", "01", True)))
+
+    def test_only_newest_candidate(self):
+        self.assertEqual(self.pick(("v3-rc1", "03", True), ("v3-rc2", "04", True)), "v3-rc2")
+
+
+class DownloadPrereleaseTest(TempDirTest):
+    STABLE = [{"versionCode": 12}, {"versionCode": 9}]
+
+    def download(self, apks=None, error=None):
+        with mock.patch.object(build, "download_apks", return_value=apks, side_effect=error):
+            return build.download_prerelease(
+                "o/r", "App-*.apk", {"tagName": "v3-rc1"}, self.STABLE, APP,
+                self.tmp, self.tmp, "python3",
+            )
+
+    def test_higher_code_is_marked(self):
+        self.assertEqual(
+            self.download([{"versionCode": 13}]), [{"versionCode": 13, "prerelease": True}],
+        )
+
+    def test_failures(self):
+        cases = [
+            ({"apks": [{"versionCode": 12}]}, "not higher than 12"),
+            ({"apks": [{"versionCode": 11}]}, "not higher than 12"),
+            ({"apks": []}, "no usable APK"),
+            ({"error": subprocess.CalledProcessError(1, "gh", stderr="no assets")}, "no assets"),
+        ]
+        for kwargs, message in cases:
+            with self.subTest(message), self.assertRaisesRegex(RuntimeError, message):
+                self.download(**kwargs)
+
+
 class DownloadTest(TempDirTest):
     def test_foreign_package_is_removed_and_date_is_publication_time(self):
         def fake_run(cmd, cwd=None):
@@ -109,6 +170,39 @@ class ChangelogTest(TempDirTest):
 
     def test_missing_changelog_only_warns(self):
         self.assertIn("Warning: no changelog 6.txt for v5", self.overlay(6))
+
+
+class CheckChannelsTest(unittest.TestCase):
+    APKS = [
+        {"tag": "v2", "file": "a.apk", "sha256": "abc", "versionCode": 12},
+        {"tag": "v3-rc1", "file": "rc.apk", "sha256": "def", "versionCode": 13, "prerelease": True},
+    ]
+
+    def check(self, rc_channels=("Beta",), stable_channels=(), suggested="12", rc_sha256="def"):
+        index = CheckIndexTest().index()
+        versions = index["packages"][APP]["versions"]
+        versions["def"] = {"file": {"name": "/rc.apk", "sha256": rc_sha256}}
+        if rc_channels:
+            versions["def"]["releaseChannels"] = list(rc_channels)
+        if stable_channels:
+            versions["abc"]["releaseChannels"] = list(stable_channels)
+        index_v1 = {"apps": [{"packageName": APP, "suggestedVersionCode": suggested}]}
+        with quiet():
+            build.check_index(index, APP, "v2", self.APKS, index_v1)
+
+    def test_complete_entry(self):
+        self.check()
+
+    def test_failures(self):
+        cases = [
+            ({"rc_channels": ()}, "not marked Beta"),
+            ({"stable_channels": ("Beta",)}, "has a release channel"),
+            ({"suggested": "13"}, "suggestedVersionCode"),
+            ({"rc_sha256": "other"}, "sha256"),
+        ]
+        for kwargs, message in cases:
+            with self.subTest(message), self.assertRaisesRegex(RuntimeError, message):
+                self.check(**kwargs)
 
 
 class CheckIndexTest(unittest.TestCase):

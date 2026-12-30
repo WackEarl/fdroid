@@ -4,6 +4,7 @@
     "repo": "WackEarl/MF-Explorer",
     "asset_pattern": "MF-Explorer-*.apk",
     "fastlane_path": "fastlane/metadata/android",
-    "max_releases": 5
+    "max_releases": 5,
+    "include_prerelease": true
   }
 ]
